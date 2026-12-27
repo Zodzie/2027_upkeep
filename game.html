@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HAProxy Header Game</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            font-family: 'Segoe UI', Tahoma, sans-serif; 
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%); 
+            min-height: 100vh;
+            color: #eee;
+            padding: 20px;
+        }
+        .container { max-width: 800px; margin: 0 auto; }
+        h1 { text-align: center; margin-bottom: 30px; color: #f39c12; }
+        .game-step { 
+            background: rgba(255,255,255,0.1); 
+            border-radius: 10px; 
+            padding: 20px;
+            margin-bottom: 20px;
+            border: 1px solid rgba(243,156,18,0.3);
+        }
+        .game-step h2 { color: #f39c12; margin-bottom: 15px; }
+        .form-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; color: #ccc; }
+        input[type="text"], input[type="password"] { 
+            width: 100%; 
+            padding: 10px; 
+            border: none; 
+            border-radius: 5px;
+            background: rgba(255,255,255,0.9);
+            font-size: 16px;
+        }
+        button {
+            width: 100%;
+            padding: 12px;
+            border: none;
+            border-radius: 5px;
+            background: #e74c3c;
+            color: white;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        button:hover { background: #c0392b; }
+        .success { background: #27ae60; }
+        .error { background: #e74c3c; }
+        .header-info { 
+            background: rgba(0,0,0,0.3); 
+            padding: 15px; 
+            border-radius: 8px; 
+            margin-top: 20px;
+            font-family: monospace;
+            font-size: 13px;
+        }
+        .clue { color: #f1c40f; font-style: italic; }
+        code { background: #333; padding: 2px 6px; border-radius: 3px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎮 HAProxy Header Game</h1>
+        
+        <div id="game-area">
+            <!-- Dynamic content will be injected here -->
+        </div>
+
+        <div class="header-info">
+            <strong>X-Whisper:</strong> <span id="whisper-clue" class="clue">Welcome to the Header Game! Inspect the Network tab for atmospheric clues.</span>
+        </div>
+    </div>
+</body>
+</html>

@@ -1,0 +1,31 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./server.py:/app/server.py:ro
+    restart: unless-stopped
+
+  haproxy:
+    image: haproxy:3.5-alpine
+    build:
+      context: .
+      dockerfile: Dockerfile.haproxy-lua
+    ports:
+      - "8099:80"
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    command: ['haproxy', '-f', '/usr/local/etc/haproxy/haproxy.cfg']
+    depends_on:
+      - web
+
+  selenium:
+    image: selenium/standalone-chrome:130.0
+    depends_on:
+      - haproxy
+    volumes:
+      - ./tests:/app/tests:ro
+    command: ['sleep', 'infinity']

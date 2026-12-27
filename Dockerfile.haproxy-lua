@@ -1,0 +1,7 @@
+FROM haproxy:3.5-alpine
+
+# Copy all Lua modules and config from current directory
+COPY lua-header-game.lua /usr/local/etc/haproxy/lua-header-game.lua
+COPY haproxy.cfg /usr/local/etc/haproxy/haproxy.cfg:ro
+
+CMD ["haproxy", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
