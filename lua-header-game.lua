@@ -293,8 +293,88 @@ M.rooms = {
     },
 }
 
+-- In-memory dodger game API (served directly by HAProxy Lua, no web server).
+M.games = {}
+M.game_counter = 0
+
+local function json_state(state)
+    return string.format(
+        '{"alive":%s,"apples_eaten":%d,"player_dir":"%s","player_x":%d,"player_y":%d,"score":%d}',
+        tostring(state.alive), state.apples_eaten, state.player_dir,
+        state.player_x, state.player_y, state.score
+    )
+end
+
+function M.handle_game_request(method, path, headers)
+    local json_headers = { ["Content-Type"] = "application/json" }
+
+    if path == "/game/start" and method == "GET" then
+        M.game_counter = M.game_counter + 1
+        local game_id = "game_" .. tostring(M.game_counter)
+        local state = {
+            player_x = 0,
+            player_y = 0,
+            player_dir = "down",
+            apples_eaten = 0,
+            score = 0,
+            alive = true,
+        }
+        M.games[game_id] = state
+        local body = string.format(
+            '{"game_id":"%s","message":"Game started!","state":%s}',
+            game_id, json_state(state)
+        )
+        return M.respond(200, body, json_headers)
+    end
+
+    local game_id = path:match("^/game/([^/?]+)$")
+    if not game_id then
+        return M.respond(404, '{"error":"Not found"}', json_headers)
+    end
+
+    local state = M.games[game_id]
+    if not state then
+        return M.respond(404, '{"error":"Game ' .. game_id .. ' not found"}', json_headers)
+    end
+
+    if method == "GET" then
+        return M.respond(200, '{"game_id":"' .. game_id .. '","state":' .. json_state(state) .. '}', json_headers)
+    elseif method == "PUT" or method == "POST" then
+        local input = (headers["body"] or ""):match('"input"%s*:%s*"([^"]*)"') or ""
+        local dx, dy = 0, 0
+        if input == "w" or input == "W" then
+            dy = -1
+        elseif input == "s" or input == "S" then
+            dy = 1
+        elseif input == "a" or input == "A" then
+            dx = -1
+        elseif input == "d" or input == "D" then
+            dx = 1
+        end
+        state.player_x = state.player_x + dx
+        state.player_y = state.player_y + dy
+        if math.abs(dx) + math.abs(dy) > 0 then
+            state.score = state.score + 1
+        end
+        return M.respond(200, '{"game_id":"' .. game_id .. '","state":' .. json_state(state) .. '}', json_headers)
+    elseif method == "DELETE" then
+        M.games[game_id] = nil
+        return M.respond(200, '{"message":"Game ' .. game_id .. ' ended"}', json_headers)
+    end
+
+    return M.respond(405, '{"error":"Method Not Allowed"}', json_headers)
+end
+
 function M.handle_request(path, headers)
     local method = headers["request.method"] or "GET"
+
+    if path == "/health" then
+        return M.respond(200, '{"status":"healthy"}', { ["Content-Type"] = "application/json" })
+    end
+
+    if path == "/game/start" or path:match("^/game/") then
+        return M.handle_game_request(method, path, headers)
+    end
     
     -- Debug logging
     if method == "DEBUG" then
@@ -307,20 +387,17 @@ function M.handle_request(path, headers)
         return M.respond(200, [[<html><body>Debug view: Path=<span style="color:cyan">%s</span></body></html>]], path), headers
     end
     
-    -- Handle root path - redirect to start
-    if path == "/" or path == "" then
+    -- Handle root/start path - show the starting room and its header clues
+    if path == "/" or path == "" or path == "/start" then
+        M.state.current_room = "start"
+        M.state.room_name = M.rooms.start.name
         local body = M.rooms.start.body:format(M.state.hp, M.state.room_name, M.state.current_room)
         body = body:gsub("<span class=\"hp\" data-hp=\"%d\">", "<span style=\"color:red;font-weight:bold;\">")
         body = body:gsub("</span>", "</span><br>")
-        
-        return M.respond(200, body, headers)
+
+        return M.respond(200, body, M.rooms.start.headers)
     end
     
-    -- Handle /health
-    if path == "/health" then
-        return M.respond(200, '{"status":"healthy"}', headers)
-    end
-
     -- Handle /status (always 200 OK, no-store, X-* headers)
     if path == "/status" then
         local body = [[<html><head><title>Status</title></head><body><h1>Game Status</h1><p>OK</p></body></html>]]
@@ -350,17 +427,24 @@ function M.handle_get_request(path, headers)
     
     -- Debug endpoint
     if path == "/debug" then
-        return M.respond(200, debug.dump(M.state), headers)
+        local parts = {
+            "room=" .. tostring(M.state.current_room),
+            "room_name=" .. tostring(M.state.room_name),
+            "hp=" .. tostring(M.state.hp),
+            "turn=" .. tostring(M.state.turn),
+        }
+        return M.respond(200, "<html><body>" .. table.concat(parts, "<br>") .. "</body></html>", headers)
     end
-    
+
     -- Rooms listing
     if path == "/rooms" or query == "rooms" then
         local room_names = {}
         for name, room in pairs(M.rooms) do
             room_names[#room_names + 1] = name .. ": " .. (room.headers["X-Whisper"] or "")
         end
-        return M.respond(200, [[<html><body>Available Rooms:<br>%s</body></html>]], 
-                         table.concat(room_names, "<br>")), headers
+        local html = string.format([[<html><body>Available Rooms:<br>%s</body></html>]],
+                                   table.concat(room_names, "<br>"))
+        return M.respond(200, html, headers)
     end
     
     -- Help endpoint
@@ -371,98 +455,90 @@ function M.handle_get_request(path, headers)
     -- Vault (final destination)
     if path == "/exit" or query == "exit" then
         local body = M.rooms.vault.body
-        return M.respond(200, body, headers)
+        return M.respond(200, body, M.rooms.vault.headers)
     end
-    
-    -- Default response
+
+    -- Default response: starting room with its header clues
+    M.state.current_room = "start"
+    M.state.room_name = M.rooms.start.name
     local body = M.rooms.start.body:format(M.state.hp, M.state.room_name, M.state.current_room)
     body = body:gsub("<span class=\"hp\" data-hp=\"%d\">", "<span style=\"color:red;font-weight:bold;\">")
-    
-    return M.respond(200, body, headers)
+
+    return M.respond(200, body, M.rooms.start.headers)
 end
 
 function M.handle_post_request(path, headers)
-    -- Decode POST body
-    local content_type = headers["content-type"] or ""
-    local body = ""
-    
-    if string.find(content_type, "application/x-www-form-urlencoded") then
-        -- Basic form parsing (very simple - doesn't handle complex queries)
-        local post_body = ""
-        if headers["content-length"] then
-            local len = tonumber(headers["content-length"])
-            post_body = string.sub(headers["body"], 1, len)
-        end
-        
-        if post_body:find("username=") and post_body:find("pass=") then
-            -- Parse username and password
-            local username = ""
-            local pass = ""
-            
-            -- Simple parsing for urlencoded data
-            local function parse_key_val(str, key)
-                local prefix = key .. "="
-                local idx = string.find(str, prefix)
-                if idx then
-                    return string.sub(str, idx + #prefix), string.sub(str, idx + 1)
-                end
-            end
-            
-            local rest = post_body
-            
-            -- Extract username
-            local user_part = parse_key_val(rest, "username")
-            if user_part then
-                local val = string.match(user_part[2], "^([^&]*)")
-                username = M.decode_base64(val) or val
-            end
-            
-            rest = ""
-            local pass_part = parse_key_val(rest, "pass")
-            if pass_part then
-                local val = string.match(pass_part[2], "^([^&]*)")
-                pass = M.decode_base64(val) or val
-            end
-            
-            -- Authentication check for locked_room
-            if path == "/enter" or query == "enter" or (path:find("/enter/") and path == path:gsub("/enter/[^/]+", "")) then
-                local room_name = path:gsub("/enter/", ""):gsub("?$", "")
-                
-                if not room_name then return M.respond(400, [[<html><body>Bad request</body></html>]], headers) end
-                
-                -- Verify credentials
-                if username == "admin" and pass == "correctpassword" then
-                    -- Success - move to next room
-                    if room_name == "locked_room" then
-                        M.state.current_room = "vault"
-                        local body = M.rooms.vault.body
-                        return M.respond(200, body, headers)
-                    else
-                        return M.respond(403, [[<html><body>Room not accessible</body></html>]], headers)
-                    end
-                else
-                    -- Failed authentication - simulate damage
-                    M.state.hp = math.max(0, M.state.hp - 1)
-                    local body = M.rooms.locked_room.body
-                    return M.respond(401, body:format(M.state.hp), headers)
-                end
-            end
-            
-            -- Altar endpoint check
-            if path == "/exit" or query == "exit" then
-                if username == "admin" and pass == "correctpassword" then
-                    local body = M.rooms.exit.body
-                    return M.respond(200, body, headers)
-                else
-                    return M.respond(403, [[<html><body>Authentication required</body></html>]], headers)
-                end
-            end
-            
-            -- Default POST response
-            return M.respond(200, [[<html><body>POST processed</body></html>]], headers)
-        end
+    local query = ""
+    if path:find("%?") then
+        query = path:gsub("^[^?]*%?", "")
+        path = path:gsub("%?.*$", "")
     end
-    
+
+    local content_type = headers["content-type"] or ""
+    local post_body = headers["body"] or ""
+
+    local function urldecode(value)
+        value = value:gsub("+", " ")
+        return (value:gsub("%%(%x%x)", function(hex)
+            return string.char(tonumber(hex, 16))
+        end))
+    end
+
+    local function form_value(body, key)
+        local value = body:match("[&]" .. key .. "=([^&]*)") or body:match("^" .. key .. "=([^&]*)")
+        if value then return urldecode(value) end
+        return nil
+    end
+
+    if string.find(content_type, "application/x-www-form-urlencoded", 1, true) then
+        local username = form_value(post_body, "username")
+        local pass = form_value(post_body, "pass")
+        local payload = form_value(post_body, "payload")
+
+        -- Support the hinted URL-encoded payload wrapper too.
+        if payload and (not username or not pass) then
+            username = username or form_value(payload, "username")
+            pass = pass or form_value(payload, "pass")
+        end
+
+        -- Authentication check for entering the locked room.
+        if path == "/enter" or path:match("^/enter/") or query == "enter" then
+            local room_name = path:match("^/enter/([^/?]+)") or form_value(post_body, "room")
+            if not room_name or room_name == "" then
+                return M.respond(400, [[<html><body>Bad request</body></html>]], headers)
+            end
+
+            if username == "admin" and pass == "correctpassword" then
+                if room_name == "locked_room" then
+                    M.state.current_room = "vault"
+                    M.state.room_name = M.rooms.vault.name
+                    M.state.turn = M.state.turn + 1
+                    M.state.visited_rooms[room_name] = true
+                    return M.respond(200, M.rooms.vault.body, M.rooms.vault.headers)
+                else
+                    return M.respond(403, [[<html><body>Room not accessible</body></html>]], headers)
+                end
+            else
+                M.state.hp = math.max(0, M.state.hp - 1)
+                return M.respond(401, M.rooms.locked_room.body, M.rooms.locked_room.headers)
+            end
+        end
+
+        -- Altar/exit authentication check
+        if path == "/exit" or query == "exit" then
+            if username == "admin" and pass == "correctpassword" then
+                M.state.current_room = "exit"
+                M.state.room_name = M.rooms.exit.name
+                M.state.turn = M.state.turn + 1
+                return M.respond(200, M.rooms.exit.body, M.rooms.exit.headers)
+            else
+                return M.respond(403, [[<html><body>Authentication required</body></html>]], headers)
+            end
+        end
+
+        return M.respond(200, [[<html><body>POST processed</body></html>]], headers)
+    end
+
     return M.respond(200, [[<html><body>Invalid POST data</body></html>]], headers)
 end
 
@@ -500,7 +576,8 @@ local function service_handler(applet)
         for k, v in pairs(applet.headers or {}) do
             if tostring(k):lower() == wanted then
                 if type(v) == "table" then
-                    return tostring(v[1] or v.value or "")
+                    local val = v[0] or v[1] or v.value
+                    return val ~= nil and tostring(val) or ""
                 end
                 return tostring(v)
             end
@@ -520,17 +597,20 @@ local function service_handler(applet)
         ["body"] = "",
     }
 
-    local len = tonumber(content_length) or 0
-    if method == "POST" and len > 0 then
-        local ok, data = pcall(function() return applet:receive(len) end)
+    if method == "POST" or method == "PUT" or method == "PATCH" then
+        local ok, data = pcall(function() return applet:receive() end)
         if ok and data then headers["body"] = data end
     end
 
     local status, body, resp_headers = M.handle_request(path, headers)
     body = body or ""
 
+    local content_type = "text/html; charset=utf-8"
+    if type(body) == "string" and body:sub(1, 1) == "{" then
+        content_type = "application/json"
+    end
     applet:set_status(status or 200)
-    applet:add_header("Content-Type", "text/html; charset=utf-8")
+    applet:add_header("Content-Type", content_type)
     applet:add_header("Content-Length", tostring(#body))
     for k, v in pairs(resp_headers or {}) do
         local lower = k:lower()
