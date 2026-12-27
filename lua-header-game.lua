@@ -13,7 +13,7 @@ function M.decode_base64(encoded)
     -- Add padding if necessary
     local padded = encoded
     local rem = #encoded % 4
-    if rem == 2 then padded = encoded .. '==' end
+    if rem == 2 then padded = encoded .. '=='
     elseif rem == 1 then padded = encoded .. '===' end
     
     local result = ""
@@ -107,10 +107,10 @@ M.rooms = {
 </pre>
 <p><a href="/help">Help →</a></p>
 
-<!-- Zero JavaScript - no <script> tags allowed -->
+<!-- Zero JavaScript - no script tags allowed -->
 
 </body>
-</html>]]
+</html>]],
         headers = {
             ["Cache-Control"] = "no-store",
             ["X-Game-Room"] = "start",
@@ -144,7 +144,7 @@ M.rooms = {
 </pre>
 
 </body>
-</html>]]
+</html>]],
         headers = {
             ["Cache-Control"] = "no-store",
             ["X-Game-Room"] = "locked_room",
@@ -175,10 +175,10 @@ M.rooms = {
 
 <p><a href="/exit">🚪 ESCAPE THE DUNGEON 🚨</a></p>
 
-<!-- Zero JavaScript - no <script> tags allowed -->
+<!-- Zero JavaScript - no script tags allowed -->
 
 </body>
-</html>]]
+</html>]],
         headers = {
             ["Cache-Control"] = "no-store",
             ["X-Game-Room"] = "vault",
@@ -215,10 +215,10 @@ M.rooms = {
 
 <p><a href="/exit">🚪 ESCAPE THE DUNGEON 🚨</a></p>
 
-<!-- Zero JavaScript - no <script> tags allowed -->
+<!-- Zero JavaScript - no script tags allowed -->
 
 </body>
-</html>]]
+</html>]],
         headers = {
             ["Cache-Control"] = "no-store",
             ["X-Game-Room"] = "altar",
@@ -252,7 +252,7 @@ M.rooms = {
 <div style="color: gray; margin-top: 20px;">🗿 Dead end detected</div>
 
 </body>
-</html>]]
+</html>]],
         headers = {
             ["Cache-Control"] = "no-store",
             ["X-Game-Room"] = "dead_end",
@@ -284,7 +284,7 @@ M.rooms = {
 <div style="color: green; margin-top: 20px;">✨ The exit door is now open! ✨</div>
 
 </body>
-</html>]]
+</html>]],
         headers = {
             ["Cache-Control"] = "no-store",
             ["X-Game-Room"] = "exit_success",
@@ -318,7 +318,17 @@ function M.handle_request(path, headers)
     
     -- Handle /health
     if path == "/health" then
-        return M.respond(200, "Dungeon Game Service - OK", headers)
+        return M.respond(200, '{"status":"healthy"}', headers)
+    end
+
+    -- Handle /status (always 200 OK, no-store, X-* headers)
+    if path == "/status" then
+        local body = [[<html><head><title>Status</title></head><body><h1>Game Status</h1><p>OK</p></body></html>]]
+        return M.respond(200, body, {
+            ["Cache-Control"] = "no-store",
+            ["X-Game-Status"] = "ok",
+            ["X-Service"] = "lua-header-game",
+        })
     end
     
     -- Handle game routes
@@ -457,26 +467,80 @@ function M.handle_post_request(path, headers)
 end
 
 function M.respond(status, body, new_headers)
-    local final_headers = {}
-    
-    -- Copy existing headers
-    for k, v in pairs(M.state.headers or {}) do
-        final_headers[k] = v
-    end
-    
-    -- Override/merge new headers
+    local final_headers = {
+        ["Cache-Control"] = "no-store",
+        ["X-Service"] = "lua-header-game",
+    }
+    body = body or ""
     for k, v in pairs(new_headers or {}) do
-        if string.match(k, "^[A-Z]+-+$") then
-            final_headers[k:lower():gsub("-", "_")] = v
-        else
-            final_headers[k] = v
+        if type(k) == "string" and type(v) == "string" then
+            local lower = k:lower()
+            -- Never echo request metadata/headers back as response headers.
+            if not lower:match("^request%.")
+                and lower ~= "cookie"
+                and lower ~= "body"
+                and lower ~= "content-length"
+                and lower ~= "content-type" then
+                final_headers[k] = v
+            end
         end
     end
-    
     return status, body, final_headers
 end
 
+local function service_handler(applet)
+    local path = applet.path or "/"
+    if type(applet.qs) == "string" and applet.qs ~= "" then
+        path = path .. "?" .. applet.qs
+    end
+    local method = applet.method or "GET"
+
+    local function header(name)
+        local wanted = name:lower()
+        for k, v in pairs(applet.headers or {}) do
+            if tostring(k):lower() == wanted then
+                if type(v) == "table" then
+                    return tostring(v[1] or v.value or "")
+                end
+                return tostring(v)
+            end
+        end
+        return ""
+    end
+
+    local content_length = header("content-length")
+    if content_length == "" then
+        content_length = tostring(applet.length or 0)
+    end
+    local headers = {
+        ["request.method"] = method,
+        ["content-type"] = header("content-type"),
+        ["content-length"] = content_length,
+        ["cookie"] = header("cookie"),
+        ["body"] = "",
+    }
+
+    local len = tonumber(content_length) or 0
+    if method == "POST" and len > 0 then
+        local ok, data = pcall(function() return applet:receive(len) end)
+        if ok and data then headers["body"] = data end
+    end
+
+    local status, body, resp_headers = M.handle_request(path, headers)
+    body = body or ""
+
+    applet:set_status(status or 200)
+    applet:add_header("Content-Type", "text/html; charset=utf-8")
+    applet:add_header("Content-Length", tostring(#body))
+    for k, v in pairs(resp_headers or {}) do
+        local lower = k:lower()
+        if lower ~= "content-length" and lower ~= "content-type" then
+            applet:add_header(k, v)
+        end
+    end
+    applet:start_response()
+    applet:send(body)
+end
+
 -- Service registration for HAProxy (must match haproxy.cfg service name)
-core.register_service("lua-header-game", "http", {
-    handler = M.handle_request,
-})
+core.register_service("lua-header-game", "http", service_handler)

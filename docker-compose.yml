@@ -15,6 +15,7 @@ services:
       context: .
       dockerfile: Dockerfile.haproxy-lua
     ports:
+      - "80:80"
       - "8099:80"
     volumes:
       - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
