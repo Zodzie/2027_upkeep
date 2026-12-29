@@ -1,0 +1,14 @@
+Blocker 1 (first failure following README after `docker-compose up -d --build`)
+
+Step reached: README "Check health" -> `curl http://localhost/health`
+
+Observed failure:
+- test-haproxy-1 exits immediately with code 1 (crash loop).
+- `curl http://localhost/health` fails with curl exit code 7 (connection refused).
+
+Root cause from `docker logs test-haproxy-1`:
+- /usr/local/etc/haproxy/lua-header-game.lua:17: syntax error: 'end' expected (to close 'function' at line 12) near 'elseif'
+- This causes HAProxy to fail loading the Lua service, so `http-request use-service lua.lua-header-game` in haproxy.cfg:35 reports unknown service name `lua.lua-header-game` and HAProxy aborts startup.
+
+Additional note:
+- haproxy.cfg line 17 has `bind *:8099` on health_front and line 21 has `bind *:80` on game_front, while docker-compose maps host 8099 -> container 80. The `/health` frontend is on container port 8099, not mapped to the host.

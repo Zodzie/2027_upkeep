@@ -9,10 +9,10 @@ Zero-JS, browser-playable adventure game in a single `./haproxy.cfg` and Lua ser
 - **Context Safety:** Never `cat` entire large Lua files or long logs—use `tail -n 30` or `sed -n '1,80p'` to read targeted line ranges.
 
 ## Tasks
-- [ ] **1. Fix HAProxy 3.5 Container Crash Loop:** Check `docker logs --tail 30 <container>`, fix deprecated directives in `./haproxy.cfg` (ensure `http-request use-service lua.<service_name>` matches `core.register_service` in Lua), validate with `haproxy -c -f`, and confirm container stays `Up`.
-- [ ] **2. Verify `/status` & Core Routes:** Test `/`, `/status`, and game routes with `curl -s -i` to confirm `200 OK` on `/status`, `Cache-Control: no-store`, `X-*` headers, and zero `<script>` tags.
-- [ ] **3. Final Cleanup:** Ensure no stray `.bak`, duplicate compose files, or `./cookies.txt` remain in `./`.
+- [x] **1. Fix HAProxy 3.5 Container Crash Loop:** Check `docker logs --tail 30 <container>`, fix deprecated directives in `./haproxy.cfg` (ensure `http-request use-service lua.<service_name>` matches `core.register_service` in Lua), validate with `haproxy -c -f`, and confirm container stays `Up`.
+- [x] **2. Verify `/status` & Core Routes:** Test `/`, `/status`, and game routes with `curl -s -i` to confirm `200 OK` on `/status`, `Cache-Control: no-store`, `X-*` headers, and zero `<script>` tags.
+- [x] **3. Final Cleanup:** Ensure no stray `.bak`, duplicate compose files, or `./cookies.txt` remain in `./`.
 
 ## Next Action
-Run `docker ps` and `docker logs --tail 30` on the HAProxy container to identify and fix the exact HAProxy 3.5 config error in `./haproxy.cfg`.
+None — all tasks complete.
 
